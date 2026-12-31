@@ -34,7 +34,7 @@ dependencies {
 
     implementation("com.google.guava:guava")
 
-    implementation("com.fasterxml.jackson.core:jackson-databind:2.17.0")
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.23.1")
 
     api("org.json:json:20250107")
     implementation("org.jasypt:jasypt:1.9.3")
