@@ -82,7 +82,7 @@ dependencies {
     implementation(project(":libs:core"))
     implementation(project(":libs:util"))
 
-    implementation("com.opencsv:opencsv:5.10")
+    implementation("com.opencsv:opencsv:5.12.0")
     implementation("jakarta.persistence:jakarta.persistence-api")
     implementation("com.google.guava:guava")
     annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
