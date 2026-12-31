@@ -1,0 +1,245 @@
+/* (C)2023 */
+package org.transitclock.core.avl;
+
+import java.util.Date;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import org.transitclock.core.TemporalDifference;
+import org.transitclock.core.TravelTimes;
+import org.transitclock.core.VehicleAtStopInfo;
+import org.transitclock.core.VehicleStatus;
+import org.transitclock.core.avl.space.SpatialMatch;
+import org.transitclock.core.avl.time.TemporalMatch;
+import org.transitclock.domain.structs.ScheduleTime;
+import org.transitclock.domain.structs.Trip;
+import org.transitclock.gtfs.DbConfig;
+import org.transitclock.properties.CoreProperties;
+import org.transitclock.utils.Time;
+
+/**
+ * For determining the real-time schedule adherence for a predictable vehicle.
+ *
+ * @author SkiBu Smith
+ */
+@Slf4j
+@Component
+public class RealTimeSchedAdhProcessor {
+    private final TravelTimes travelTimes;
+    private final DbConfig dbConfig;
+    private final CoreProperties coreProperties;
+
+    public RealTimeSchedAdhProcessor(TravelTimes travelTimes, DbConfig dbConfig, CoreProperties coreProperties) {
+        this.travelTimes = travelTimes;
+        this.dbConfig = dbConfig;
+        this.coreProperties = coreProperties;
+    }
+
+    /**
+     * Determines the current schedule adherence for the vehicle. If vehicle at a stop with a
+     * scheduled departure time then the schedule adherence for that stop is returned. Otherwise
+     * will look at when the vehicle is expected to be at the next stop with a scheduled time and
+     * provide the expected schedule adherence for that stop. Doing it this way is useful because it
+     * allows the schedule adherence to be updated while the vehicle is in between stops.
+     *
+     * @param vehicleStatus
+     * @return The real-time schedule adherence for the vehicle, or null if vehicle is not
+     *     predictable or there are no upcoming stops with a schedule time.
+     */
+    public TemporalDifference generate(VehicleStatus vehicleStatus) {
+        // If vehicle not matched/predictable then cannot provide schedule
+        // adherence
+        if (!vehicleStatus.isPredictable()) return null;
+
+        // Convenience variables
+        TemporalMatch match = vehicleStatus.getMatch();
+        Trip trip = match.getTrip();
+        Date avlTime = vehicleStatus.getAvlReport().getDate();
+        String vehicleId = vehicleStatus.getVehicleId();
+
+        // If vehicle at a stop with a scheduled departure time then the
+        // schedule adherence is either 0 because the departure time hasn't
+        // been reached yet or the vehicle is late.
+        VehicleAtStopInfo stopInfo = match.getAtStop();
+        if (stopInfo != null) {
+            ScheduleTime schedTime = stopInfo.getScheduleTime();
+
+            if (schedTime != null && schedTime.getDepartureTime() != null) {
+                // Determine the scheduled departure time in epoch time
+                long departureEpochTime =
+                        dbConfig.getTime().getEpochTime(schedTime.getDepartureTime(), avlTime);
+
+                // Wait stops are handled specially since if before the
+                // departure time then schedule adherence is 0. The scheduled
+                // arrival time doesn't matter.
+                if (stopInfo.isWaitStop()) {
+                    // If departure time hasn't been reached yet...
+                    if (avlTime.getTime() < departureEpochTime) {
+                        // Departure time not yet reached so perfectly on time!
+                        logger.debug(
+                                "For vehicleId={} vehicle at wait stop "
+                                        + "but haven't reached departure time yet so "
+                                        + "returning 0 as the schedule adherence. "
+                                        + "avlTime={} and scheduled departure time={}",
+                                vehicleId,
+                                avlTime,
+                                schedTime);
+                        return new TemporalDifference(0, coreProperties);
+                    } else {
+                        TemporalDifference scheduleAdherence =
+                                new TemporalDifference((int) (departureEpochTime - avlTime.getTime()), coreProperties);
+
+                        // Already past departure time so return that vehicle
+                        // is late
+                        logger.debug(
+                                "For vehicleId={} vehicle at wait stop "
+                                        + "but have reached departure time so returning "
+                                        + "schedule adherence={}. avlTime={} and "
+                                        + "scheduled departure time={}",
+                                vehicleId,
+                                scheduleAdherence,
+                                avlTime,
+                                schedTime);
+                        return scheduleAdherence;
+                    }
+                } else {
+                    // Not a wait stop where vehicle is supposed to wait
+                    // to depart until scheduled time. Therefore simply
+                    // return difference between scheduled departure
+                    // time and the AVL time.
+                    TemporalDifference scheduleAdherence =
+                            new TemporalDifference((int) (departureEpochTime - avlTime.getTime()), coreProperties);
+
+                    // Already past departure time so return that vehicle
+                    // is late
+                    logger.debug(
+                            "For vehicleId={} vehicle at stop but "
+                                    + "have reached departure time so returning "
+                                    + "schedule adherence={}. avlTime={} and "
+                                    + "scheduled time={}",
+                            vehicleId,
+                            scheduleAdherence,
+                            avlTime,
+                            schedTime);
+                    return scheduleAdherence;
+                }
+            }
+        }
+
+        // Vehicle wasn't at a stop with a schedule time so determine the
+        // schedule adherence by looking at when it is expected to arrive
+        // at the next stop with a scheduled time. Determine the
+        // appropriate match to use for the upcoming stop where there is a
+        // schedule time.
+        SpatialMatch matchAtStopWithScheduleTime = match.getMatchAtNextStopWithScheduleTime();
+        if (matchAtStopWithScheduleTime == null) return null;
+
+        // Determine how long it is expected to take for vehicle to get to
+        // that stop
+        int travelTimeToStopMsec = travelTimes
+                .expectedTravelTimeBetweenMatches(vehicleId, avlTime, match, matchAtStopWithScheduleTime);
+
+        // If using departure time then add in expected stop wait time
+        int stopPathIndex = matchAtStopWithScheduleTime.getStopPathIndex();
+        ScheduleTime scheduleTime = trip.getScheduleTime(stopPathIndex);
+        if (scheduleTime != null && scheduleTime.getDepartureTime() != null) {
+            // TravelTimesForStopPath
+            int stopTime = trip.getTravelTimesForStopPath(stopPathIndex).getStopTimeMsec();
+            travelTimeToStopMsec += stopTime;
+        }
+
+        // Return the schedule adherence
+        long expectedTime = avlTime.getTime() + travelTimeToStopMsec;
+        long departureEpochTime = dbConfig.getTime().getEpochTime(scheduleTime.getTime(), avlTime);
+        TemporalDifference scheduleAdherence = new TemporalDifference((int) (departureEpochTime - expectedTime), coreProperties);
+        logger.debug(
+                "For vehicleId={} vehicle not at stop returning "
+                        + "schedule adherence={}. avlTime={} and scheduled time={}",
+                vehicleId,
+                scheduleAdherence,
+                avlTime,
+                scheduleTime);
+        return scheduleAdherence;
+    }
+
+    /**
+     * We define effective schedule time as where the bus currently falls in the schedule based on
+     * its current position.
+     */
+    public TemporalDifference generateEffectiveScheduleDifference(VehicleStatus vehicleStatus) {
+        TemporalMatch match = vehicleStatus.getMatch();
+        Trip trip = match.getTrip();
+        long avlTime = match.getAvlTime();
+        String vehicleId = vehicleStatus.getVehicleId();
+
+        int nextStopPathIndex = match.getStopPathIndex();
+        int previousStopPathIndex = nextStopPathIndex - 1;
+
+        if (previousStopPathIndex < 0) {
+            // we are either before the trip or at the first stop (layover)
+            long departureEpoch = dbConfig
+                    .getTime()
+                    .getEpochTime(trip.getScheduleTime(0).getTime(), avlTime);
+
+            // if trip has not started yet schedule difference = 0,
+            // unless previous trip is active in which case schedule difference=early
+            long difference = avlTime - departureEpoch;
+
+            if (difference < 0) {
+                difference = 0;
+
+                int tripIndex = match.getTripIndex();
+                if (tripIndex > 0) {
+                    Trip prevTrip = match.getBlock().getTrip(tripIndex - 1);
+                    long epochEndTime = dbConfig.getTime().getEpochTime(prevTrip.getEndTime(), avlTime);
+
+                    difference = Math.min(0, avlTime - epochEndTime);
+
+                    logger.debug(
+                            "vehicleId {} has schedDev before trip set by previous trip of {}", vehicleId, difference);
+                }
+            }
+
+            logger.debug("vehicleId {} has schedDev before trip start of {}", vehicleId, difference);
+
+            return new TemporalDifference((int) difference, coreProperties);
+        }
+        if (match.isAtStop()) {
+            // If at stop, nextStopPathIndex can be for current stop or next stop depending
+            // on match.atEndOfPathStop()
+            int departureSecs = match.getAtStop().getScheduleTime().getTime();
+            long departureEpoch = dbConfig.getTime().getEpochTime(departureSecs, avlTime);
+            if (departureEpoch > avlTime) {
+                logger.debug("vehicleId {} has schedDev at stop of 0", vehicleId);
+            }
+            logger.debug("vehicleId {} has schedDev at stop of {}", vehicleId, (avlTime - departureEpoch));
+            return new TemporalDifference((int) (avlTime - departureEpoch), coreProperties);
+        }
+
+        final var fromStopPath = trip.getScheduleTime(previousStopPathIndex);
+        final var toStopPath = trip.getScheduleTime(nextStopPathIndex);
+        int effectiveStopTimeSec = 0;
+        // we must be between stops, interpolate effective schedule
+        if (fromStopPath != null && toStopPath != null) {
+            long fromStopTimeSecs = fromStopPath.getTime();
+            long toStopTimeSecs = toStopPath.getTime();
+            long pathTime = toStopTimeSecs - fromStopTimeSecs;
+
+            double ratio =
+                    match.getDistanceAlongStopPath() / match.getStopPath().getLength();
+
+            effectiveStopTimeSec = (int) (fromStopTimeSecs + (pathTime * ratio));
+        }
+
+        long effectiveScheduleTimeEpoch = dbConfig.getTime().getEpochTime(effectiveStopTimeSec, avlTime);
+
+        logger.debug(
+                "vehicleId {} has interpolated schedDev of {}, avlTime={}, effective={}",
+                vehicleId,
+                Time.elapsedTimeStr(avlTime - effectiveScheduleTimeEpoch),
+                Time.timeStr(avlTime),
+                Time.timeStr(effectiveScheduleTimeEpoch));
+        return new TemporalDifference((int) (avlTime - effectiveScheduleTimeEpoch), coreProperties);
+    }
+}

@@ -1,0 +1,39 @@
+/* (C)2023 */
+package org.transitclock.api.data;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.Data;
+
+import org.transitclock.service.dto.IpcSchedule;
+@Data
+public class ApiSchedulesHorizStopsResponse {
+
+    @JsonProperty
+    private String routeId;
+
+    @JsonProperty
+    private String routeName;
+
+    @JsonProperty("schedule")
+    private List<ApiScheduleHorizStops> schedules;
+
+
+    /**
+     * Need a no-arg constructor for Jersey. Otherwise get really obtuse "MessageBodyWriter not
+     * found for media type=application/json" exception.
+     */
+    protected ApiSchedulesHorizStopsResponse() {}
+
+    public ApiSchedulesHorizStopsResponse(List<IpcSchedule> schedules) {
+        this.routeId = schedules.get(0).getRouteId();
+        this.routeName = schedules.get(0).getRouteName();
+
+        this.schedules = new ArrayList<>(schedules.size());
+        for (IpcSchedule ipcSchedule : schedules) {
+            this.schedules.add(new ApiScheduleHorizStops(ipcSchedule));
+        }
+    }
+}

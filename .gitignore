@@ -1,0 +1,58 @@
+*.class
+.gradle
+*.project
+*.classpath
+.fastRequest
+*.iml
+.idea/
+# Package Files #
+*.jar
+*.war
+*.ear
+*.log
+/docker/
+/.settings/
+.DS_Store
+.flattened-pom.xml
+dependency-reduced-pom.xml
+target
+logs
+.fastRequest
+database
+config
+
+HELP.md
+target/
+!../.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.ipr
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
+/.jpb/jpb-settings.xml
+config/**/*
+**/application-local.yml
