@@ -36,7 +36,7 @@ dependencies {
 
     implementation("com.fasterxml.jackson.core:jackson-databind:2.17.0")
 
-    api("org.json:json:20250107")
+    api("org.json:json:20261213")
     implementation("org.jasypt:jasypt:1.9.3")
 
     api(group = "org.ehcache", name = "ehcache", classifier = "jakarta") {
